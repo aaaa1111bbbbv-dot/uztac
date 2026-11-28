@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Mukamal Ratsya v13 - 24/7 Deep-Wake</title>
+    <title>Mukamal Ratsya v14 - 24/7 Always-On</title>
     <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
     <style>
         * { box-sizing: border-box; user-select: none; -webkit-user-select: none; font-family: 'Segoe UI', Roboto, sans-serif; }
@@ -78,7 +78,7 @@
 
     <div id="login-screen" class="center-screen">
         <div class="card">
-            <h2>📻 Mukamal Ratsya <span style="font-size:12px;color:#00e676;">v13</span></h2>
+            <h2>📻 Mukamal Ratsya <span style="font-size:12px;color:#00e676;">v14</span></h2>
             <div id="saved-indicator" class="saved-badge">✓ Saqlangan ma'lumotlar yuklandi</div>
             
             <label class="field-label" for="username">Ismingiz:</label>
@@ -108,7 +108,7 @@
                     <button class="leave-btn" onclick="leaveRadio()">Chiqish</button>
                 </div>
             </div>
-            <div class="bg-banner">🛡️ 24/7 Doze-Himoya • Soatlab ekran o'chiq tursa ham yangi a'zo ovozini qabul qiladi</div>
+            <div class="bg-banner">🛡️ 24/7 Faol Media-Efir • Ekran o'chiq va ilovadan chiqilganda ham uyg'oq</div>
             <div class="mic-meter-wrap"><div class="mic-meter-bar" id="mic-meter"></div></div>
         </div>
 
@@ -133,7 +133,7 @@
         const PROFILE_NAME_KEY = "ratsiya_saved_username_v2";
         const PROFILE_GROUP_KEY = "ratsiya_saved_groupname_v2";
         const PROFILE_ROOM_KEY = "ratsiya_saved_roomcode_v2";
-        const ACTIVE_SESSION_KEY = "ratsiya_stay_connected_v13";
+        const ACTIVE_SESSION_KEY = "ratsiya_stay_connected_v14";
         const CLIENT_ID_KEY = "ratsiya_persistent_client_id_v1";
 
         let myId = localStorage.getItem(CLIENT_ID_KEY);
@@ -207,7 +207,7 @@
         });
 
         async function generateIsolatedChannelHash(groupName, password) {
-            const combined = `UZ_RATSIYA_V13::${groupName.trim().toLowerCase()}::${password.trim()}`;
+            const combined = `UZ_RATSIYA_V14::${groupName.trim().toLowerCase()}::${password.trim()}`;
             if (window.crypto && window.crypto.subtle) {
                 const msgUint8 = new TextEncoder().encode(combined);
                 const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
@@ -235,7 +235,6 @@
         let channelLockedBy = null;
         let isExplicitlyLeaving = false;
         let reconnectWatchdog = null;
-        let audioKeepAliveTimer = null;
 
         let audioCtx = null;
         let streamBuffers = [];
@@ -264,6 +263,20 @@
                 } catch (e) {}
             }
         }
+
+        // Native Java Foreground Service har 4 soniyada chaqiradigan uyg'otish pulsi
+        window.nativeWakePulse = function() {
+            if (isExplicitlyLeaving) return;
+            ensureAudioCtx();
+            if (!mqttClient || !mqttClient.connected) {
+                connectBroker();
+            } else {
+                mqttClient.publish(`${topicBase}/live`, JSON.stringify({
+                    type: 'KEEPALIVE',
+                    from: myId
+                }), { qos: 0 });
+            }
+        };
 
         function playBeep(freq, duration) {
             try {
@@ -409,7 +422,7 @@
             localStorage.setItem(ACTIVE_SESSION_KEY, "true");
 
             const hash = await generateIsolatedChannelHash(rawGroup, rawPass);
-            topicBase = `uz_ratsiya_pro_v13/room_${hash}`;
+            topicBase = `uz_ratsiya_pro_v14/room_${hash}`;
 
             try {
                 ensureAudioCtx();
@@ -451,24 +464,6 @@
             document.getElementById('room-display').innerText = displayGroupName;
 
             startNative247Service(displayGroupName);
-
-            // Har 5 soniyada orqa fonda AudioContext va MQTT aloqasini tirik saqlash
-            clearInterval(audioKeepAliveTimer);
-            audioKeepAliveTimer = setInterval(() => {
-                if (!isExplicitlyLeaving) {
-                    ensureAudioCtx();
-                    if (!mqttClient || !mqttClient.connected) {
-                        connectBroker();
-                    } else {
-                        // Broker soketini uxlab qolishdan saqlovchi yengil puls
-                        mqttClient.publish(`${topicBase}/live`, JSON.stringify({
-                            type: 'KEEPALIVE',
-                            from: myId
-                        }), { qos: 0 });
-                    }
-                }
-            }, 5000);
-
             connectBroker();
         }
 
@@ -482,7 +477,7 @@
             updateStatus(false, "Ulanmoqda...");
 
             mqttClient = mqtt.connect(BROKER_URL, {
-                clientId: 'uzr13_' + myId + '_' + Math.random().toString(36).substring(2, 6),
+                clientId: 'uzr14_' + myId + '_' + Math.random().toString(36).substring(2, 6),
                 keepalive: 15,
                 reconnectPeriod: 1500,
                 connectTimeout: 8000,
@@ -502,7 +497,6 @@
                 renderUsers();
 
                 mqttClient.subscribe(`${topicBase}/members/+`, { qos: 1 });
-                // QoS 1 bilan obuna bo'lish: 1 soat uxlab turgan qurilma ham uyg'otuvchi paketni 100% oladi
                 mqttClient.subscribe(`${topicBase}/live`, { qos: 1 });
 
                 mqttClient.publish(
@@ -511,7 +505,6 @@
                     { qos: 1, retain: true }
                 );
 
-                // QoS 1 bilan barcha uxlab turgan qurilmalarni uyg'otish
                 mqttClient.publish(`${topicBase}/live`, JSON.stringify({
                     type: 'JOIN_ANNOUNCE',
                     from: myId,
@@ -624,7 +617,6 @@
             playBeep(750, 0.06);
 
             if (mqttClient && mqttClient.connected) {
-                // PTT_START ni QoS 1 bilan yuborish orqa fondagi audio kanalni darhol uyg'otadi
                 mqttClient.publish(`${topicBase}/live`, JSON.stringify({
                     type: 'PTT_START', from: myId, name: myName
                 }), { qos: 1 });
@@ -708,7 +700,6 @@
             isExplicitlyLeaving = true;
             clearTimeout(reconnectWatchdog);
             clearInterval(streamTimer);
-            clearInterval(audioKeepAliveTimer);
             localStorage.removeItem(ACTIVE_SESSION_KEY);
             stopNative247Service();
 
@@ -732,7 +723,6 @@
             isExplicitlyLeaving = true;
             clearTimeout(reconnectWatchdog);
             clearInterval(streamTimer);
-            clearInterval(audioKeepAliveTimer);
             localStorage.removeItem(ACTIVE_SESSION_KEY);
             stopNative247Service();
 
