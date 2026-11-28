@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Mukamal Ratsya v10</title>
+    <title>Mukamal Ratsya v11 - 24/7 Live</title>
     <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
     <style>
         * { box-sizing: border-box; user-select: none; -webkit-user-select: none; font-family: 'Segoe UI', Roboto, sans-serif; }
@@ -31,8 +31,9 @@
         .edit-btn { background: #2e2e2e; color: #00e676; border: 1px solid #00e676; padding: 7px 10px; border-radius: 8px; font-weight: bold; font-size: 12px; cursor: pointer; }
         .leave-btn { background: #ff5252; color: white; border: none; padding: 7px 10px; border-radius: 8px; font-weight: bold; font-size: 12px; cursor: pointer; }
 
-        .mic-meter-wrap { width: 100%; height: 6px; background: #2c2c2c; border-radius: 4px; margin-top: 8px; overflow: hidden; }
-        .mic-meter-bar { height: 100%; width: 0%; background: #00e676; transition: width 0.08s; }
+        .bg-banner { background: #1b3326; border: 1px solid #00e676; color: #a5d6a7; font-size: 11px; padding: 7px 10px; border-radius: 8px; margin-top: 8px; text-align: center; }
+        .mic-meter-wrap { width: 100%; height: 6px; background: #2c2c2c; border-radius: 4px; margin-top: 6px; overflow: hidden; }
+        .mic-meter-bar { height: 100%; width: 0%; background: #00e676; transition: width 0.06s; }
 
         .users-box { background: #1a1a1a; border-radius: 12px; padding: 12px; margin: 10px 0; flex-grow: 1; overflow-y: auto; border: 1px solid #2c2c2c; }
         .users-title { font-size: 13px; color: #aaa; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; }
@@ -59,7 +60,8 @@
         #ptt-btn.busy {
             background: #333; border-color: #555; color: #888; cursor: not-allowed;
         }
-        #channel-status { margin-top: 12px; font-size: 15px; color: #bbb; font-weight: 500; text-align: center; height: 22px; }
+        #channel-status { margin-top: 10px; font-size: 15px; color: #bbb; font-weight: 500; text-align: center; height: 22px; }
+        .vol-hint { font-size: 11px; color: #777; margin-top: 4px; text-align: center; }
     </style>
 </head>
 <body>
@@ -76,7 +78,7 @@
 
     <div id="login-screen" class="center-screen">
         <div class="card">
-            <h2>📻 Mukamal Ratsya <span style="font-size:12px;color:#00e676;">v10</span></h2>
+            <h2>📻 Mukamal Ratsya <span style="font-size:12px;color:#00e676;">v11</span></h2>
             <div id="saved-indicator" class="saved-badge">✓ Saqlangan ma'lumotlar yuklandi</div>
             
             <label class="field-label" for="username">Ismingiz:</label>
@@ -106,7 +108,7 @@
                     <button class="leave-btn" onclick="leaveRadio()">Chiqish</button>
                 </div>
             </div>
-            <!-- Mikrofon ishlayotganini ko'rsatuvchi jonli daraja chizig'i -->
+            <div class="bg-banner">🛡️ 24/7 Jonli Efir • Ovoz ko'tarish (+) tugmasi bilan ham gapirish mumkin</div>
             <div class="mic-meter-wrap"><div class="mic-meter-bar" id="mic-meter"></div></div>
         </div>
 
@@ -121,6 +123,7 @@
                 <span id="ptt-label">BOSIB GAPIRING</span>
             </button>
             <div id="channel-status">Kanal bo'sh</div>
+            <div class="vol-hint">Ekrandagi tugmani yoki Ovoz (+) tugmasini bosib turing</div>
         </div>
     </div>
 
@@ -130,7 +133,7 @@
         const PROFILE_NAME_KEY = "ratsiya_saved_username_v2";
         const PROFILE_GROUP_KEY = "ratsiya_saved_groupname_v2";
         const PROFILE_ROOM_KEY = "ratsiya_saved_roomcode_v2";
-        const ACTIVE_SESSION_KEY = "ratsiya_stay_connected_v10";
+        const ACTIVE_SESSION_KEY = "ratsiya_stay_connected_v11";
         const CLIENT_ID_KEY = "ratsiya_persistent_client_id_v1";
 
         let myId = localStorage.getItem(CLIENT_ID_KEY);
@@ -204,7 +207,7 @@
         });
 
         async function generateIsolatedChannelHash(groupName, password) {
-            const combined = `UZ_RATSIYA_V10::${groupName.trim().toLowerCase()}::${password.trim()}`;
+            const combined = `UZ_RATSIYA_V11::${groupName.trim().toLowerCase()}::${password.trim()}`;
             if (window.crypto && window.crypto.subtle) {
                 const msgUint8 = new TextEncoder().encode(combined);
                 const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
@@ -230,17 +233,15 @@
         let activeUsers = {};
         let isTalking = false;
         let channelLockedBy = null;
-        let wakeLock = null;
-        let keepAliveAudioEl = null;
         let isExplicitlyLeaving = false;
         let reconnectWatchdog = null;
 
         let audioCtx = null;
-        let pcmBuffers = [];
+        let streamBuffers = [];
+        let streamTimer = null;
         let scriptNode = null;
         let micSource = null;
-        let playQueue = [];
-        let isPlaying = false;
+        let nextPlayTime = 0;
 
         function ensureAudioCtx() {
             if (!audioCtx) {
@@ -258,7 +259,7 @@
                 const gain = audioCtx.createGain();
                 osc.type = 'sine';
                 osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-                gain.gain.setValueAtTime(0.16, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
                 osc.connect(gain);
                 gain.connect(audioCtx.destination);
                 osc.start();
@@ -266,12 +267,13 @@
             } catch (e) {}
         }
 
-        // Ovozni 8000Hz 8-bit ga siqish (5 soniya ovoz = atigi ~20 KB, 0.2 soniyada yetib boradi!)
-        function downsampleAndEncode8Bit(chunks, inputSampleRate) {
+        // Real-vaqt paketini 8000Hz 8-bit ga siqish (har 250ms da ~2 KB)
+        function encodeChunk8Bit(chunks, inputSampleRate) {
             const targetRate = 8000;
             const ratio = inputSampleRate / targetRate;
             let totalInputLen = 0;
             for (let i = 0; i < chunks.length; i++) totalInputLen += chunks[i].length;
+            if (totalInputLen === 0) return null;
 
             const merged = new Float32Array(totalInputLen);
             let pos = 0;
@@ -281,6 +283,7 @@
             }
 
             const outLen = Math.floor(totalInputLen / ratio);
+            if (outLen <= 0) return null;
             const uint8 = new Uint8Array(outLen);
             for (let i = 0; i < outLen; i++) {
                 const idx = Math.floor(i * ratio);
@@ -296,11 +299,13 @@
             return btoa(binary);
         }
 
-        function play8BitBase64(base64Str, onEnded) {
+        // Kelgan real-vaqt ovoz paketini uzluksiz ketma-ketlikda (jitter buffer bilan) darhol ijro etish
+        function playLiveChunk(base64Str) {
             try {
                 ensureAudioCtx();
                 const binary = atob(base64Str);
                 const len = binary.length;
+                if (len === 0) return;
                 const float32 = new Float32Array(len);
                 for (let i = 0; i < len; i++) {
                     float32[i] = (binary.charCodeAt(i) - 127.5) / 127.5;
@@ -317,81 +322,62 @@
 
                 source.connect(gainNode);
                 gainNode.connect(audioCtx.destination);
-                source.onended = onEnded;
-                source.start();
-            } catch (e) {
-                if (onEnded) onEnded();
-            }
+
+                const now = audioCtx.currentTime;
+                if (nextPlayTime < now) {
+                    nextPlayTime = now + 0.04;
+                }
+                source.start(nextPlayTime);
+                nextPlayTime += audioBuffer.duration;
+            } catch (e) {}
         }
 
-        function enqueueVoice(senderName, pcmBase64) {
-            playQueue.push({ senderName, pcmBase64 });
-            if (!isPlaying) processPlayQueue();
-        }
-
-        function processPlayQueue() {
-            if (playQueue.length === 0) {
-                isPlaying = false;
-                if (!channelLockedBy) setFreeUI();
-                return;
-            }
-            isPlaying = true;
-            const item = playQueue.shift();
-            playBeep(700, 0.06);
-            document.getElementById('channel-status').innerText = `🔊 ${item.senderName} gapirdi`;
-
-            play8BitBase64(item.pcmBase64, () => {
-                playBeep(420, 0.06);
-                processPlayQueue();
-            });
-        }
-
-        function enableStrongBackgroundMode() {
+        // Native Android 24/7 Foreground xizmatini boshqarish
+        function startNative247Service(groupName) {
             try {
-                ensureAudioCtx();
-                const dest = audioCtx.createMediaStreamDestination();
-                const osc = audioCtx.createOscillator();
-                const gain = audioCtx.createGain();
-                osc.frequency.value = 10;
-                gain.gain.value = 0.0001;
-                osc.connect(gain);
-                gain.connect(dest);
-                osc.start();
-
-                if (!keepAliveAudioEl) {
-                    keepAliveAudioEl = document.createElement('audio');
-                    keepAliveAudioEl.setAttribute('playsinline', '');
-                    keepAliveAudioEl.srcObject = dest.stream;
-                    keepAliveAudioEl.volume = 0.01;
-                    document.body.appendChild(keepAliveAudioEl);
-                }
-                keepAliveAudioEl.play().catch(() => {});
-
-                if ('mediaSession' in navigator) {
-                    navigator.mediaSession.metadata = new MediaMetadata({
-                        title: '📻 Mukamal Ratsya: ' + displayGroupName,
-                        artist: 'Efir faol (Orqa fon)',
-                        album: 'Ratsiya'
-                    });
-                    navigator.mediaSession.playbackState = 'playing';
-                }
-
-                if ('wakeLock' in navigator) {
-                    navigator.wakeLock.request('screen').then(lock => { wakeLock = lock; }).catch(() => {});
+                if (window.AndroidRatsiya && window.AndroidRatsiya.start247) {
+                    window.AndroidRatsiya.start247(groupName);
                 }
             } catch (e) {}
         }
 
+        function stopNative247Service() {
+            try {
+                if (window.AndroidRatsiya && window.AndroidRatsiya.stop247) {
+                    window.AndroidRatsiya.stop247();
+                }
+            } catch (e) {}
+        }
+
+        // Native Android Volume Up (+) tugmasi bosilganda va qo'yib yuborilganda chaqiriladi
+        window.onHardwarePttDown = function() {
+            if (document.getElementById('radio-screen').style.display === 'flex') {
+                startTalking();
+            }
+        };
+
+        window.onHardwarePttUp = function() {
+            if (isTalking) {
+                stopTalking();
+            }
+        };
+
+        // Tashqi klaviatura / garnitura tugmalari uchun ham qo'llab-quvvatlash
+        window.addEventListener('keydown', (e) => {
+            if (e.key === 'AudioVolumeUp' || e.key === 'VolumeUp') {
+                window.onHardwarePttDown();
+            }
+        });
+        window.addEventListener('keyup', (e) => {
+            if (e.key === 'AudioVolumeUp' || e.key === 'VolumeUp') {
+                window.onHardwarePttUp();
+            }
+        });
+
         document.addEventListener('visibilitychange', () => {
             if (document.getElementById('radio-screen').style.display === 'flex') {
                 ensureAudioCtx();
-                if (keepAliveAudioEl && keepAliveAudioEl.paused) keepAliveAudioEl.play().catch(() => {});
-                if (document.visibilityState === 'visible') {
-                    if (!wakeLock && 'wakeLock' in navigator) {
-                        navigator.wakeLock.request('screen').then(lock => { wakeLock = lock; }).catch(() => {});
-                    }
-                    if (!mqttClient || !mqttClient.connected) connectBroker();
-                }
+                if (!mqttClient || !mqttClient.connected) connectBroker();
             }
         });
 
@@ -413,7 +399,7 @@
             localStorage.setItem(ACTIVE_SESSION_KEY, "true");
 
             const hash = await generateIsolatedChannelHash(rawGroup, rawPass);
-            topicBase = `uz_ratsiya_pro_v10/room_${hash}`;
+            topicBase = `uz_ratsiya_pro_v11/room_${hash}`;
 
             try {
                 ensureAudioCtx();
@@ -423,18 +409,16 @@
                 });
 
                 micSource = audioCtx.createMediaStreamSource(myStream);
-                scriptNode = audioCtx.createScriptProcessor(4096, 1, 1);
-                
-                // O'z ovozimiz o'zimizga aks-sado bo'lib qaytmasligi uchun jim chiqish (ZeroGain)
+                scriptNode = audioCtx.createScriptProcessor(2048, 1, 1);
+
                 const silentOut = audioCtx.createGain();
                 silentOut.gain.value = 0;
 
                 scriptNode.onaudioprocess = (e) => {
                     if (!isTalking) return;
                     const input = e.inputBuffer.getChannelData(0);
-                    pcmBuffers.push(new Float32Array(input));
+                    streamBuffers.push(new Float32Array(input));
 
-                    // Mikrofon darajasini ekranda ko'rsatish
                     let sum = 0;
                     for (let i = 0; i < input.length; i += 16) sum += Math.abs(input[i]);
                     const level = Math.min(100, Math.round((sum / (input.length / 16)) * 500));
@@ -456,7 +440,7 @@
             document.getElementById('radio-screen').style.display = 'flex';
             document.getElementById('room-display').innerText = displayGroupName;
 
-            enableStrongBackgroundMode();
+            startNative247Service(displayGroupName);
             connectBroker();
         }
 
@@ -470,14 +454,13 @@
             updateStatus(false, "Ulanmoqda...");
 
             mqttClient = mqtt.connect(BROKER_URL, {
-                clientId: 'uzr10_' + myId + '_' + Math.random().toString(36).substring(2, 6),
-                keepalive: 45,
-                reconnectPeriod: 2000,
+                clientId: 'uzr11_' + myId + '_' + Math.random().toString(36).substring(2, 6),
+                keepalive: 30,
+                reconnectPeriod: 1500,
                 connectTimeout: 8000,
                 clean: true
             });
 
-            // Agar 9 soniyada ulanmasa, majburan qayta ulash (qotib qolishni yo'qotadi)
             reconnectWatchdog = setTimeout(() => {
                 if (!mqttClient || !mqttClient.connected) {
                     connectBroker();
@@ -486,12 +469,12 @@
 
             mqttClient.on('connect', () => {
                 clearTimeout(reconnectWatchdog);
-                updateStatus(true, "Aloqada");
+                updateStatus(true, "Aloqada 24/7");
                 activeUsers[myId] = myName + " (Siz)";
                 renderUsers();
 
                 mqttClient.subscribe(`${topicBase}/members/+`, { qos: 1 });
-                mqttClient.subscribe(`${topicBase}/voice`, { qos: 1 });
+                mqttClient.subscribe(`${topicBase}/live`, { qos: 0 });
 
                 mqttClient.publish(
                     `${topicBase}/members/${myId}`,
@@ -518,7 +501,7 @@
                     return;
                 }
 
-                if (topic === `${topicBase}/voice`) {
+                if (topic === `${topicBase}/live`) {
                     let msg;
                     try { msg = JSON.parse(rawStr); } catch (e) { return; }
                     if (!msg || msg.from === myId) return;
@@ -526,17 +509,21 @@
                     if (msg.type === 'PTT_START') {
                         activeUsers[msg.from] = msg.name;
                         channelLockedBy = msg.from;
+                        nextPlayTime = 0;
                         setBusyUI(msg.name);
-                        playBeep(650, 0.06);
+                        playBeep(680, 0.06);
+                    } else if (msg.type === 'CHUNK') {
+                        if (!channelLockedBy) {
+                            channelLockedBy = msg.from;
+                            setBusyUI(msg.name || "Ishtirokchi");
+                        }
+                        playLiveChunk(msg.d);
                     } else if (msg.type === 'PTT_STOP') {
                         if (channelLockedBy === msg.from) {
                             channelLockedBy = null;
-                            if (!isPlaying) setFreeUI();
+                            setFreeUI();
+                            playBeep(420, 0.06);
                         }
-                    } else if (msg.type === 'VOICE8') {
-                        activeUsers[msg.from] = msg.name;
-                        renderUsers();
-                        enqueueVoice(msg.name, msg.d);
                     }
                 }
             });
@@ -544,32 +531,47 @@
             mqttClient.on('offline', () => {
                 if (!isExplicitlyLeaving) updateStatus(false, "Qayta ulanmoqda...");
             });
-
-            mqttClient.on('error', () => {
-                if (!isExplicitlyLeaving) updateStatus(false, "Tarmoq xatosi...");
-            });
         }
 
         const pttBtn = document.getElementById('ptt-btn');
 
+        function flushLiveAudioStream() {
+            if (!isTalking || streamBuffers.length === 0) return;
+            const sr = (audioCtx && audioCtx.sampleRate) ? audioCtx.sampleRate : 48000;
+            const encoded = encodeChunk8Bit(streamBuffers, sr);
+            streamBuffers = [];
+            if (encoded && mqttClient && mqttClient.connected) {
+                mqttClient.publish(`${topicBase}/live`, JSON.stringify({
+                    type: 'CHUNK',
+                    from: myId,
+                    name: myName,
+                    d: encoded
+                }), { qos: 0 });
+            }
+        }
+
         function startTalking(e) {
-            e.preventDefault();
+            if (e) e.preventDefault();
             if (channelLockedBy && channelLockedBy !== myId) return;
             if (!myStream || isTalking) return;
 
             ensureAudioCtx();
-            pcmBuffers = [];
+            streamBuffers = [];
             isTalking = true;
             pttBtn.classList.add('talking');
-            document.getElementById('ptt-label').innerText = "GAPIRMOQDASIZ...";
-            document.getElementById('channel-status').innerText = "Efirdasiz (gapiring)...";
-            playBeep(750, 0.07);
+            document.getElementById('ptt-label').innerText = "JONLI EFIRDASIZ";
+            document.getElementById('channel-status').innerText = "🔴 Ovoz real vaqtda ketmoqda...";
+            playBeep(750, 0.06);
 
             if (mqttClient && mqttClient.connected) {
-                mqttClient.publish(`${topicBase}/voice`, JSON.stringify({
+                mqttClient.publish(`${topicBase}/live`, JSON.stringify({
                     type: 'PTT_START', from: myId, name: myName
                 }), { qos: 0 });
             }
+
+            // Har 250 millisekundda ovozni jonli ravishda uzatib turish
+            clearInterval(streamTimer);
+            streamTimer = setInterval(flushLiveAudioStream, 250);
 
             renderUsers();
         }
@@ -578,38 +580,22 @@
             if (e) e.preventDefault();
             if (!isTalking) return;
 
+            flushLiveAudioStream();
+            clearInterval(streamTimer);
+            streamTimer = null;
+
             isTalking = false;
             document.getElementById('mic-meter').style.width = '0%';
             pttBtn.classList.remove('talking');
             document.getElementById('ptt-label').innerText = "BOSIB GAPIRING";
-            playBeep(450, 0.07);
+            document.getElementById('channel-status').innerText = "Kanal bo'sh";
+            playBeep(450, 0.06);
 
             if (mqttClient && mqttClient.connected) {
-                mqttClient.publish(`${topicBase}/voice`, JSON.stringify({
+                mqttClient.publish(`${topicBase}/live`, JSON.stringify({
                     type: 'PTT_STOP', from: myId
                 }), { qos: 0 });
-
-                if (pcmBuffers.length > 0) {
-                    const sr = (audioCtx && audioCtx.sampleRate) ? audioCtx.sampleRate : 48000;
-                    const encoded = downsampleAndEncode8Bit(pcmBuffers, sr);
-                    pcmBuffers = [];
-                    mqttClient.publish(`${topicBase}/voice`, JSON.stringify({
-                        type: 'VOICE8',
-                        from: myId,
-                        name: myName,
-                        d: encoded
-                    }), { qos: 1 });
-                    document.getElementById('channel-status').innerText = "Yuborildi ✓";
-                } else {
-                    document.getElementById('channel-status').innerText = "Kanal bo'sh";
-                }
             }
-
-            setTimeout(() => {
-                if (!isTalking && !isPlaying) {
-                    document.getElementById('channel-status').innerText = "Kanal bo'sh";
-                }
-            }, 1500);
 
             renderUsers();
         }
@@ -624,7 +610,7 @@
         function setBusyUI(speakerName) {
             pttBtn.classList.add('busy');
             document.getElementById('ptt-label').innerText = "BAND";
-            document.getElementById('channel-status').innerText = `🔊 ${speakerName} gapirmoqda...`;
+            document.getElementById('channel-status').innerText = `🔊 ${speakerName} jonli gapirmoqda...`;
             renderUsers();
         }
 
@@ -643,10 +629,10 @@
 
             ids.forEach(id => {
                 const isSpeaker = (id === channelLockedBy) || (id === myId && isTalking);
-                const badge = id !== myId ? '<span class="user-audio-state">● Guruhda</span>' : '';
+                const badge = id !== myId ? '<span class="user-audio-state">● 24/7 Aloqada</span>' : '';
                 const div = document.createElement('div');
                 div.className = 'user-item' + (isSpeaker ? ' speaking' : '');
-                div.innerHTML = `<span>👤 ${activeUsers[id]} ${badge}</span><span class="speaking-tag">🔊 GAPIRMOQDA</span>`;
+                div.innerHTML = `<span>👤 ${activeUsers[id]} ${badge}</span><span class="speaking-tag">🔴 JONLI EFIR</span>`;
                 list.appendChild(div);
             });
         }
@@ -661,7 +647,10 @@
         function editSettings() {
             isExplicitlyLeaving = true;
             clearTimeout(reconnectWatchdog);
+            clearInterval(streamTimer);
             localStorage.removeItem(ACTIVE_SESSION_KEY);
+            stopNative247Service();
+
             if (mqttClient && mqttClient.connected) {
                 mqttClient.publish(`${topicBase}/members/${myId}`, '', { qos: 1, retain: true });
             }
@@ -681,7 +670,10 @@
         function leaveRadio() {
             isExplicitlyLeaving = true;
             clearTimeout(reconnectWatchdog);
+            clearInterval(streamTimer);
             localStorage.removeItem(ACTIVE_SESSION_KEY);
+            stopNative247Service();
+
             if (mqttClient && mqttClient.connected) {
                 mqttClient.publish(`${topicBase}/members/${myId}`, '', { qos: 1, retain: true });
             }
