@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Mukamal Ratsya v11 - 24/7 Live</title>
+    <title>Mukamal Ratsya v12 - 24/7 Auto-Sync</title>
     <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
     <style>
         * { box-sizing: border-box; user-select: none; -webkit-user-select: none; font-family: 'Segoe UI', Roboto, sans-serif; }
@@ -78,7 +78,7 @@
 
     <div id="login-screen" class="center-screen">
         <div class="card">
-            <h2>📻 Mukamal Ratsya <span style="font-size:12px;color:#00e676;">v11</span></h2>
+            <h2>📻 Mukamal Ratsya <span style="font-size:12px;color:#00e676;">v12</span></h2>
             <div id="saved-indicator" class="saved-badge">✓ Saqlangan ma'lumotlar yuklandi</div>
             
             <label class="field-label" for="username">Ismingiz:</label>
@@ -108,7 +108,7 @@
                     <button class="leave-btn" onclick="leaveRadio()">Chiqish</button>
                 </div>
             </div>
-            <div class="bg-banner">🛡️ 24/7 Jonli Efir • Ovoz ko'tarish (+) tugmasi bilan ham gapirish mumkin</div>
+            <div class="bg-banner">🛡️ 24/7 Avto-qabul • Yangi qurilma qo'shilsa ekran o'chiq bo'lsa ham ulanadi</div>
             <div class="mic-meter-wrap"><div class="mic-meter-bar" id="mic-meter"></div></div>
         </div>
 
@@ -133,7 +133,7 @@
         const PROFILE_NAME_KEY = "ratsiya_saved_username_v2";
         const PROFILE_GROUP_KEY = "ratsiya_saved_groupname_v2";
         const PROFILE_ROOM_KEY = "ratsiya_saved_roomcode_v2";
-        const ACTIVE_SESSION_KEY = "ratsiya_stay_connected_v11";
+        const ACTIVE_SESSION_KEY = "ratsiya_stay_connected_v12";
         const CLIENT_ID_KEY = "ratsiya_persistent_client_id_v1";
 
         let myId = localStorage.getItem(CLIENT_ID_KEY);
@@ -207,7 +207,7 @@
         });
 
         async function generateIsolatedChannelHash(groupName, password) {
-            const combined = `UZ_RATSIYA_V11::${groupName.trim().toLowerCase()}::${password.trim()}`;
+            const combined = `UZ_RATSIYA_V12::${groupName.trim().toLowerCase()}::${password.trim()}`;
             if (window.crypto && window.crypto.subtle) {
                 const msgUint8 = new TextEncoder().encode(combined);
                 const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
@@ -235,6 +235,7 @@
         let channelLockedBy = null;
         let isExplicitlyLeaving = false;
         let reconnectWatchdog = null;
+        let audioKeepAliveTimer = null;
 
         let audioCtx = null;
         let streamBuffers = [];
@@ -242,13 +243,26 @@
         let scriptNode = null;
         let micSource = null;
         let nextPlayTime = 0;
+        let keepAliveOsc = null;
 
+        // Orqa fonda AudioContext hech qachon uxlab qolmasligi uchun doimiy uyg'otgich
         function ensureAudioCtx() {
             if (!audioCtx) {
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
             }
-            if (audioCtx.state === 'suspended') {
+            if (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted') {
                 audioCtx.resume().catch(() => {});
+            }
+            if (!keepAliveOsc && audioCtx) {
+                try {
+                    keepAliveOsc = audioCtx.createOscillator();
+                    const silentGain = audioCtx.createGain();
+                    keepAliveOsc.frequency.value = 1;
+                    silentGain.gain.value = 0.00001;
+                    keepAliveOsc.connect(silentGain);
+                    silentGain.connect(audioCtx.destination);
+                    keepAliveOsc.start();
+                } catch (e) {}
             }
         }
 
@@ -259,7 +273,7 @@
                 const gain = audioCtx.createGain();
                 osc.type = 'sine';
                 osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
-                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                gain.gain.setValueAtTime(0.16, audioCtx.currentTime);
                 osc.connect(gain);
                 gain.connect(audioCtx.destination);
                 osc.start();
@@ -267,7 +281,6 @@
             } catch (e) {}
         }
 
-        // Real-vaqt paketini 8000Hz 8-bit ga siqish (har 250ms da ~2 KB)
         function encodeChunk8Bit(chunks, inputSampleRate) {
             const targetRate = 8000;
             const ratio = inputSampleRate / targetRate;
@@ -299,7 +312,7 @@
             return btoa(binary);
         }
 
-        // Kelgan real-vaqt ovoz paketini uzluksiz ketma-ketlikda (jitter buffer bilan) darhol ijro etish
+        // Ekran o'chiq yoki boshqa ilovada turganda ham ovozni avtomatik uyg'otib karnaydan chiqarish
         function playLiveChunk(base64Str) {
             try {
                 ensureAudioCtx();
@@ -318,21 +331,20 @@
                 source.buffer = audioBuffer;
 
                 const gainNode = audioCtx.createGain();
-                gainNode.gain.value = 1.8;
+                gainNode.gain.value = 1.9;
 
                 source.connect(gainNode);
                 gainNode.connect(audioCtx.destination);
 
                 const now = audioCtx.currentTime;
                 if (nextPlayTime < now) {
-                    nextPlayTime = now + 0.04;
+                    nextPlayTime = now + 0.03;
                 }
                 source.start(nextPlayTime);
                 nextPlayTime += audioBuffer.duration;
             } catch (e) {}
         }
 
-        // Native Android 24/7 Foreground xizmatini boshqarish
         function startNative247Service(groupName) {
             try {
                 if (window.AndroidRatsiya && window.AndroidRatsiya.start247) {
@@ -349,7 +361,6 @@
             } catch (e) {}
         }
 
-        // Native Android Volume Up (+) tugmasi bosilganda va qo'yib yuborilganda chaqiriladi
         window.onHardwarePttDown = function() {
             if (document.getElementById('radio-screen').style.display === 'flex') {
                 startTalking();
@@ -362,7 +373,6 @@
             }
         };
 
-        // Tashqi klaviatura / garnitura tugmalari uchun ham qo'llab-quvvatlash
         window.addEventListener('keydown', (e) => {
             if (e.key === 'AudioVolumeUp' || e.key === 'VolumeUp') {
                 window.onHardwarePttDown();
@@ -374,10 +384,13 @@
             }
         });
 
+        // Ekran o'chganda ham, boshqa ilovaga o'tganda ham AudioContext va ulanishni doim uyg'oq ushlash
         document.addEventListener('visibilitychange', () => {
             if (document.getElementById('radio-screen').style.display === 'flex') {
                 ensureAudioCtx();
-                if (!mqttClient || !mqttClient.connected) connectBroker();
+                if (!mqttClient || !mqttClient.connected) {
+                    connectBroker();
+                }
             }
         });
 
@@ -399,7 +412,7 @@
             localStorage.setItem(ACTIVE_SESSION_KEY, "true");
 
             const hash = await generateIsolatedChannelHash(rawGroup, rawPass);
-            topicBase = `uz_ratsiya_pro_v11/room_${hash}`;
+            topicBase = `uz_ratsiya_pro_v12/room_${hash}`;
 
             try {
                 ensureAudioCtx();
@@ -441,6 +454,18 @@
             document.getElementById('room-display').innerText = displayGroupName;
 
             startNative247Service(displayGroupName);
+
+            // Har 3 soniyada orqa fonda AudioContext va MQTT aloqasini tekshirib uyg'oq tutish
+            clearInterval(audioKeepAliveTimer);
+            audioKeepAliveTimer = setInterval(() => {
+                if (!isExplicitlyLeaving) {
+                    ensureAudioCtx();
+                    if (!mqttClient || !mqttClient.connected) {
+                        connectBroker();
+                    }
+                }
+            }, 3000);
+
             connectBroker();
         }
 
@@ -454,8 +479,8 @@
             updateStatus(false, "Ulanmoqda...");
 
             mqttClient = mqtt.connect(BROKER_URL, {
-                clientId: 'uzr11_' + myId + '_' + Math.random().toString(36).substring(2, 6),
-                keepalive: 30,
+                clientId: 'uzr12_' + myId + '_' + Math.random().toString(36).substring(2, 6),
+                keepalive: 25,
                 reconnectPeriod: 1500,
                 connectTimeout: 8000,
                 clean: true
@@ -473,14 +498,24 @@
                 activeUsers[myId] = myName + " (Siz)";
                 renderUsers();
 
+                // 1. Guruh a'zolari ro'yxatiga obuna bo'lish (retained)
                 mqttClient.subscribe(`${topicBase}/members/+`, { qos: 1 });
+                // 2. Jonli ovoz va kirish signallariga obuna bo'lish
                 mqttClient.subscribe(`${topicBase}/live`, { qos: 0 });
 
+                // O'zimizni server xotirasiga muhrlaymiz
                 mqttClient.publish(
                     `${topicBase}/members/${myId}`,
                     JSON.stringify({ id: myId, name: myName }),
                     { qos: 1, retain: true }
                 );
+
+                // Boshqa onlayn (ekrani o'chiq yoki boshqa ilovada turgan) qurilmalarga "Men qo'shildim!" signalini yuborish
+                mqttClient.publish(`${topicBase}/live`, JSON.stringify({
+                    type: 'JOIN_ANNOUNCE',
+                    from: myId,
+                    name: myName
+                }), { qos: 0 });
             });
 
             mqttClient.on('message', (topic, payload) => {
@@ -506,13 +541,40 @@
                     try { msg = JSON.parse(rawStr); } catch (e) { return; }
                     if (!msg || msg.from === myId) return;
 
-                    if (msg.type === 'PTT_START') {
+                    // Yangi qurilma guruhga qo'shilganida, orqa fonda turgan qurilma avtomatik uyg'onib uni qabul qiladi
+                    if (msg.type === 'JOIN_ANNOUNCE') {
+                        ensureAudioCtx();
+                        activeUsers[msg.from] = msg.name;
+                        renderUsers();
+                        // Qisqa yumshoq signal (yangi ishtirokchi ulanganini bildirish va audio kanalni ochish uchun)
+                        playBeep(560, 0.05);
+                        // Javoban o'zimiz ham borligimizni tasdiqlaymiz
+                        if (mqttClient && mqttClient.connected) {
+                            mqttClient.publish(`${topicBase}/live`, JSON.stringify({
+                                type: 'ACK_ONLINE',
+                                from: myId,
+                                name: myName
+                            }), { qos: 0 });
+                        }
+                    } else if (msg.type === 'ACK_ONLINE') {
+                        ensureAudioCtx();
+                        if (!activeUsers[msg.from]) {
+                            activeUsers[msg.from] = msg.name;
+                            renderUsers();
+                        }
+                    } else if (msg.type === 'PTT_START') {
+                        ensureAudioCtx();
                         activeUsers[msg.from] = msg.name;
                         channelLockedBy = msg.from;
                         nextPlayTime = 0;
                         setBusyUI(msg.name);
                         playBeep(680, 0.06);
                     } else if (msg.type === 'CHUNK') {
+                        ensureAudioCtx();
+                        if (!activeUsers[msg.from] && msg.name) {
+                            activeUsers[msg.from] = msg.name;
+                            renderUsers();
+                        }
                         if (!channelLockedBy) {
                             channelLockedBy = msg.from;
                             setBusyUI(msg.name || "Ishtirokchi");
@@ -569,7 +631,6 @@
                 }), { qos: 0 });
             }
 
-            // Har 250 millisekundda ovozni jonli ravishda uzatib turish
             clearInterval(streamTimer);
             streamTimer = setInterval(flushLiveAudioStream, 250);
 
@@ -648,6 +709,7 @@
             isExplicitlyLeaving = true;
             clearTimeout(reconnectWatchdog);
             clearInterval(streamTimer);
+            clearInterval(audioKeepAliveTimer);
             localStorage.removeItem(ACTIVE_SESSION_KEY);
             stopNative247Service();
 
@@ -671,6 +733,7 @@
             isExplicitlyLeaving = true;
             clearTimeout(reconnectWatchdog);
             clearInterval(streamTimer);
+            clearInterval(audioKeepAliveTimer);
             localStorage.removeItem(ACTIVE_SESSION_KEY);
             stopNative247Service();
 
